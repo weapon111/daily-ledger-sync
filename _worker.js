@@ -1202,7 +1202,7 @@ const CFG = {
     enableIpv6: false,
     // AWG 混淆参数（jc/jmin/jmax/i1）不写死全局值：见 awgObfsOption()，按设备私钥 + 端点派生。
     // 端点配置：**按协议区分 IP 与端口，默认交叉展开（笛卡尔积：IP 外层、端口内层）**。
-    // 即 每个 IP × 每个端口 = 一个节点，序号按协议各自从 1 递增。
+    // 即 每个 IP × 每个端口 = 一个节点，序号跨协议全局连续递增。
     // 协议键各自独立：AmneziaWG / MASQUE_H2 / MASQUE_H3；H2 与 H3 仅小部分 IP 与端口重合，
     // 因此新增 MASQUE_H2 单独控制 H2 的 IP 范围与端口，H3 继续沿用老的共享键 MASQUE。
     // 兼容性：老字段 MASQUE 保持原样不动（已部署项目与旧 ips.json 仍按原语义工作）；
@@ -1327,13 +1327,13 @@ const MIHOMO_TEMPLATE = `
 # 节点与分组约定（内置端点来自 _worker.js 的 CFG.endpoints；生成订阅时可由 ADMIN_RAW_BASE 的
 #   ips.json 同名协议块实时覆盖，拉取失败 / 结构非法一律回退内置 CFG.endpoints）：
 #   端点按协议区分 IP 与端口并交叉展开（IP 外层、端口内层；ips 里自带合法端口的条目
-#   只生成 1 个该端口节点、不与 ports 交叉），序号按协议各自从 1 递增
-#   节点名格式：协议-序号（不含端点，端点见各节点 server/port 字段）
-#   例：AmneziaWG-1 / MASQUE_H2-1 / MASQUE_H3-1（同协议内序号各自从 1 递增）
+#   只生成 1 个该端口节点、不与 ports 交叉），序号跨协议全局连续递增
+#   节点名格式：线路-序号（不含端点，端点见各节点 server/port 字段）
+#   例：线路-1 / 线路-2 / 线路-3（跨协议全局连续编号）
 #   协议固定三种：AmneziaWG、MASQUE_H2、MASQUE_H3（改标签见 PROTOCOL_* 常量）
 #   分组为「🚀 节点选择」（select）、「⚡ 自动选择」（url-test）、「🏠 落地选择」（select），定义见下方 proxy-groups。
 #   组名以 emoji 开头便于在客户端里一眼区分用途（组名含 emoji 与空格，YAML 里一律双引号）。
-#   节点名含连字符与下划线（如 MASQUE_H2-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
+#   节点名含中文与连字符（如 线路-1），流式列表里一律保持双引号（生成器已用 JSON.stringify 输出）。
 #
 # 占位符（只有这四个，名字固定，请勿新增第五个；按行替换，注释行不参与替换）：
 #   __PROXIES__     位于 proxies: 之下，独占一行（保留 2 空格缩进）。
@@ -2468,8 +2468,8 @@ function renderProxy(protocol, wg, masque, endpoint, name) {
  * 端点配置默认取内置 CFG.endpoints，也可由调用方传入在线解析的 endpoints 参数
  * （内置 + 远程 ips.json 合并结果）。
  * 节点总数与分协议数量取决于本次生效的端点配置，不在注释里硬编码。
- * 命名约定：`协议-序号`（序号按协议各自从 1 递增，节点名不含端点，端点见各节点 server/port），
- * 例：AmneziaWG-1 / MASQUE_H2-1 / MASQUE_H3-1。
+ * 命名约定：`线路-序号`（序号跨协议全局连续递增，节点名不含端点，端点见各节点 server/port），
+ * 例：线路-1 / 线路-2 / 线路-3。
  * 节点块顺序与节点名顺序一致：AmneziaWG → MASQUE_H2 → MASQUE_H3。
  * 全部节点名经 Set 去重（冲突时追加 -2 / -3 …），保证不出现重名节点。
  *
@@ -2483,12 +2483,12 @@ function renderProxy(protocol, wg, masque, endpoint, name) {
 function 生成proxies(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
     const used = new Set();
     const nodeNames = [];
-    const blocks = [];
+    const blocks = []; let nodeIndex = 0;
 
     for (const protocol of PROTOCOL_ORDER) {
-        // 每协议独立展开（序号各自从 1 起）；IPv6 来源时同协议 IPv4 在前、IPv6 补充节点在后，序号连续
+        // 每协议独立展开，节点名全局连续编号；IPv6 来源时同协议 IPv4 在前、IPv6 补充节点在后，编号顺延
         expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint, index) => {
-            const baseName = `${protocol}-${index + 1}`;
+            const baseName = `线路-${++nodeIndex}`;
             const name = uniqueNodeName(used, baseName);
             nodeNames.push(name);
             blocks.push(renderProxy(protocol, wg, masque, endpoint, name));
@@ -2852,7 +2852,7 @@ function shadowrocketMasqueLink(dev, endpoint, name, network) {
  *
  * 节点顺序 / 数量 / 命名与 mihomo 节点完全一致：按 PROTOCOL_ORDER
  * （AmneziaWG → MASQUE_H2 → MASQUE_H3）逐协议 expandEndpoints，
- * 名称 `${protocol}-${index+1}` 并经 uniqueNodeName 去重（同一份 Set 语义）。
+ * 名称 `线路-N`（全局连续编号）并经 uniqueNodeName 去重（同一份 Set 语义）。
  *
  * @param {object} wg AmneziaWG 设备记录（KV warp:wg:v1）
  * @param {object} masque MASQUE 设备记录（KV warp:masque:v1）
@@ -2862,11 +2862,11 @@ function shadowrocketMasqueLink(dev, endpoint, name, network) {
  */
 function 生成Shadowrocket链接(wg, masque, endpoints = CFG.endpoints, includeIpv6 = false) {
     const used = new Set();
-    const links = [];
+    const links = []; let nodeIndex = 0;
 
     for (const protocol of PROTOCOL_ORDER) {
         expandEndpoints(protocol, masque, endpoints, includeIpv6).forEach((endpoint, index) => {
-            const name = uniqueNodeName(used, `${protocol}-${index + 1}`);
+            const name = uniqueNodeName(used, `线路-${++nodeIndex}`);
             if (protocol === PROTOCOL_AWG) {
                 links.push(shadowrocketWgLink(wg, endpoint, name));
             } else {
